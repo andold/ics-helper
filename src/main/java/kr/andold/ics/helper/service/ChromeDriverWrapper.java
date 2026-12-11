@@ -1,5 +1,8 @@
 package kr.andold.ics.helper.service;
 
+import java.time.Duration;
+
+import org.openqa.selenium.By;
 import org.openqa.selenium.Dimension;
 import org.openqa.selenium.Point;
 import org.openqa.selenium.WebDriver.Window;
@@ -14,6 +17,30 @@ public class ChromeDriverWrapper extends kr.andold.utils.ChromeDriverWrapper {
 
 	public ChromeDriverWrapper(ChromeOptions chromeOptions) {
 		super(chromeOptions);
+	}
+
+	/**
+	 * 진행 표시(스피너)가 나타났다가 사라질 때까지 기다린다. #10
+	 * 나타나기 전에 확인하면 바로 '사라짐'으로 판단해 분석이 끝나기 전 결과(초기 상태의 'No Create Data!')를 읽게 되므로,
+	 * 먼저 나타나기를 기다린 뒤 사라지기를 기다린다.
+	 *
+	 * @param progress 진행 표시 요소
+	 * @param appearTimeout 나타나기를 기다리는 최대 시간 (그 안에 안 나타나면 이미 끝난 것으로 본다)
+	 * @param doneTimeout 사라지기를 기다리는 최대 시간
+	 * @return 진행 표시가 사라졌으면 true, doneTimeout까지 남아 있으면 false
+	 */
+	public boolean waitUntilProgressDone(By progress, Duration appearTimeout, Duration doneTimeout) {
+		log.info("{} waitUntilProgressDone(『{}』, {}, {})", Utility.indentStart(), progress, appearTimeout, doneTimeout);
+		long started = System.currentTimeMillis();
+
+		boolean appeared = waitUntilExist(progress, true, appearTimeout);
+		boolean done = waitUntilExist(progress, false, doneTimeout);
+		if (!done) {
+			log.warn("{} waitUntilProgressDone(...) - 시간 초과, 진행 중 - 『{}』", Utility.indentMiddle(), progress);
+		}
+
+		log.info("{} {} waitUntilProgressDone(...) - 나타남:{} - {}", Utility.indentEnd(), done, appeared, Utility.toStringPastTimeReadable(started));
+		return done;
 	}
 
 	/**

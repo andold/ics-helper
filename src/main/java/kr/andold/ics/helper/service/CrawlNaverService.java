@@ -23,6 +23,13 @@ public class CrawlNaverService {
 	private static final Duration DEFAULT_TIMEOUT_DURATION = Duration.ofSeconds(4);
 	private static final Duration DEFAULT_TIMEOUT_DURATION_LONG = Duration.ofMinutes(5);
 	private static final Duration UPLOAD_LOGIN_TIMEOUT_DURATION = Duration.ofMinutes(5);
+	//	올린 파일/중복제거 분석: 진행 표시가 나타나기까지, 끝나기까지 (60초로는 부족했다 #10)
+	private static final Duration PROGRESS_APPEAR_TIMEOUT_DURATION = Duration.ofSeconds(10);
+	private static final Duration PROGRESS_DONE_TIMEOUT_DURATION = Duration.ofMinutes(5);
+	//	내보내기 파일이 다운로드 디렉토리에 생길 때까지 #10
+	private static final Duration DOWNLOAD_TIMEOUT_DURATION = Duration.ofMinutes(3);
+	//	네이버 캘린더 내보내기 파일 (다운로드 디렉토리 청소 대상 #9)
+	public static final String DOWNLOAD_FILE_PATTERN = "Calendar_andold_[0-9\\-]+\\.ics";
 	private static final Integer VCALENDAR_ID = 1028;
 
 	@Autowired private ChromeDriverDownload downloadBrowser;
@@ -72,7 +79,7 @@ public class CrawlNaverService {
 			//	<div title="중복제거 분석중" class="ms-0 me-1 align-middle spinner-grow text-warning"></div>
 			By BY_XPATH_PROGRESS = By.xpath("//div[contains(@title,'중복제거 분석중')]");
 			log.debug("{} deduplicate() - 『{}』『{}』", Utility.indentMiddle(), "중복제거 분석중", driver.getText(BY_XPATH_PROGRESS, Duration.ZERO));
-			driver.waitUntilExist(BY_XPATH_PROGRESS, false, 1000 * 60);
+			driver.waitUntilProgressDone(BY_XPATH_PROGRESS, PROGRESS_APPEAR_TIMEOUT_DURATION, PROGRESS_DONE_TIMEOUT_DURATION);
 			log.debug("{} deduplicate() - 『{}』『{}』", Utility.indentMiddle(), "중복제거 분석중", driver.getText(BY_XPATH_PROGRESS, Duration.ZERO));
 
 			//	No Remove Data!
@@ -272,14 +279,16 @@ public class CrawlNaverService {
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "Submit", driver.getText(BY_XPATH_SUBMIT_BUTTON, Duration.ZERO));
 			driver.presenceOfElementLocated(BY_XPATH_SUBMIT_BUTTON, DEFAULT_TIMEOUT_DURATION);
 			driver.clickIfExist(BY_XPATH_SUBMIT_BUTTON);
-			Utility.sleep(1000);
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "Submit", driver.getText(BY_XPATH_SUBMIT_BUTTON, Duration.ZERO));
-			
+
 			//	/html/body/div[3]/div/div/div[1]/div/div
 			//	<div title="올린 파일 분석중" class="ms-0 me-1 align-middle spinner-grow text-warning"></div>
 			By BY_XPATH_PROGRESS_UPLOADING = By.xpath("//div[contains(@title,'올린 파일 분석중')]");
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "올린 파일 분석중", driver.getText(BY_XPATH_PROGRESS_UPLOADING, Duration.ZERO));
-			driver.waitUntilExist(BY_XPATH_PROGRESS_UPLOADING, false, 1000 * 60);
+			if (!driver.waitUntilProgressDone(BY_XPATH_PROGRESS_UPLOADING, PROGRESS_APPEAR_TIMEOUT_DURATION, PROGRESS_DONE_TIMEOUT_DURATION)) {
+				//	분석이 끝나지 않은 상태의 결과('No Create Data!')를 믿고 진행하면 안 된다
+				throw new IllegalStateException("올린 파일 분석이 끝나지 않았습니다: " + filename);
+			}
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "올린 파일 분석중", driver.getText(BY_XPATH_PROGRESS_UPLOADING, Duration.ZERO));
 
 			//	No Create Data!	/html/body/div[3]/div/div/div[2]/div/div[1]
@@ -400,11 +409,11 @@ public class CrawlNaverService {
 
 	private String waitUntilDownloadComplete(Set<String> donwloadFiles) {
 		log.info("{} waitUntilDownloadComplete(『{}』)", Utility.indentStart(), donwloadFiles);
-		for (int cx = 0; cx < 32; cx++) {
+		for (long cx = 0, max = DOWNLOAD_TIMEOUT_DURATION.toSeconds(); cx < max; cx++) {
 			Set<String> neo  = donwloadFiles(donwloadFiles);
 			
 			for (String filename : neo) {
-				if (filename.matches("Calendar_andold_[0-9\\-]+\\.ics")) {
+				if (filename.matches(DOWNLOAD_FILE_PATTERN)) {
 					log.info("{} 『{}』 waitUntilDownloadComplete(『{}』)", Utility.indentEnd(), filename, donwloadFiles);
 					return filename;
 				}

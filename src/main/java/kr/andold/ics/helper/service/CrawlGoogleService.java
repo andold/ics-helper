@@ -24,6 +24,12 @@ public class CrawlGoogleService {
 	private static final Duration DEFAULT_TIMEOUT_DURATION = Duration.ofSeconds(8);
 	private static final Duration DEFAULT_TIMEOUT_DURATION_LONG = Duration.ofMinutes(1);
 	private static final Duration UPLOAD_LOGIN_TIMEOUT_DURATION = Duration.ofMinutes(5);
+	//	올린 파일 분석 결과가 나타날 때까지 #10
+	private static final Duration PARSING_TIMEOUT_DURATION = Duration.ofMinutes(2);
+	//	내보내기 파일이 다운로드 디렉토리에 생길 때까지 (32초로는 부족했다 #10)
+	private static final Duration DOWNLOAD_TIMEOUT_DURATION = Duration.ofMinutes(3);
+	//	구글 연락처 내보내기 파일 (다운로드 디렉토리 청소 대상 #9)
+	public static final String DOWNLOAD_FILE_PATTERN = "contacts( \\([0-9]+\\))?\\.vcf";
 
 	@Autowired private ChromeDriverUpload uploadBrowser;
 	@Autowired private ChromeDriverDownload downloadBrowser;
@@ -164,31 +170,29 @@ public class CrawlGoogleService {
 		return count;
 	}
 
-	private void waitUntilParsingDone(ChromeDriverWrapper driver) {
-		By BY_XPATH_NO_CREATE_DATA = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]/div[contains(text(),'No Create Data!')]");
-		By BY_XPATH_NO_REMOVE_DATA = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]/div[contains(text(),'No Remove Data!')]");
-		By BY_XPATH_NO_UPDATE_DATA = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]/div[contains(text(),'No Update Data!')]");
-		By BY_XPATH_NO_IDENTICAL_DATA = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]/div[contains(text(),'No Identical Data!')]");
-		for (int cx = 0; cx < 60; cx++) {
-			Utility.sleep(1000);
-			if (!driver.isDisplayed(BY_XPATH_NO_CREATE_DATA, Duration.ZERO)) {
-				log.debug("{} waitUntilParsingDone(...) - 『{}』『{}』", Utility.indentMiddle(), cx, driver.getText(BY_XPATH_NO_CREATE_DATA, Duration.ZERO));
-				break;
+	//	연락처 웹앱에는 분석중 표시가 없고, 분석 중에도 결과가 비어 'No Create Data!' 등이 보인다.
+	//	그래서 결과 헤더(Create #N, Update #N 등)가 나타날 때까지 기다리고, 끝내 없으면 변경 없음으로 본다. #10
+	//	(이전에는 결과 패널이 아직 없을 때 '표시 안 됨'을 '분석 끝'으로 오인해 바로 빠져나왔다)
+	private boolean waitUntilParsingDone(ChromeDriverWrapper driver) {
+		log.info("{} waitUntilParsingDone(...)", Utility.indentStart());
+		long started = System.currentTimeMillis();
+
+		By BY_XPATH_RESULT_HEADER = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]//h2/button[contains(text(),'#')]");
+		driver.manage().timeouts().implicitlyWait(Duration.ZERO);
+		try {
+			while (System.currentTimeMillis() - started < PARSING_TIMEOUT_DURATION.toMillis()) {
+				if (!driver.findElements(BY_XPATH_RESULT_HEADER).isEmpty()) {
+					log.info("{} true waitUntilParsingDone(...) - 『{}』 - {}", Utility.indentEnd(), driver.getText(BY_XPATH_RESULT_HEADER, Duration.ZERO), Utility.toStringPastTimeReadable(started));
+					return true;
+				}
+				Utility.sleep(1000);
 			}
-			if (!driver.isDisplayed(BY_XPATH_NO_REMOVE_DATA, Duration.ZERO)) {
-				log.debug("{} waitUntilParsingDone(...) - 『{}』『{}』", Utility.indentMiddle(), cx, driver.getText(BY_XPATH_NO_REMOVE_DATA, Duration.ZERO));
-				break;
-			}
-			if (!driver.isDisplayed(BY_XPATH_NO_UPDATE_DATA, Duration.ZERO)) {
-				log.debug("{} waitUntilParsingDone(...) - 『{}』『{}』", Utility.indentMiddle(), cx, driver.getText(BY_XPATH_NO_UPDATE_DATA, Duration.ZERO));
-				break;
-			}
-			if (!driver.isDisplayed(BY_XPATH_NO_IDENTICAL_DATA, Duration.ZERO)) {
-				log.debug("{} waitUntilParsingDone(...) - 『{}』『{}』", Utility.indentMiddle(), cx, driver.getText(BY_XPATH_NO_IDENTICAL_DATA, Duration.ZERO));
-				break;
-			}
-			log.debug("{} waitUntilParsingDone(...) - 『{}』", Utility.indentMiddle(), cx);
+		} finally {
+			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);
 		}
+
+		log.info("{} false waitUntilParsingDone(...) - 변경 결과 없음 - {}", Utility.indentEnd(), Utility.toStringPastTimeReadable(started));
+		return false;
 	}
 
 	//	'올리기'를 클릭해 파일선택 input이 나타날 때까지 반복한다.
@@ -319,11 +323,11 @@ public class CrawlGoogleService {
 
 	private String waitUntilDownloadComplete(Set<String> donwloadFiles) {
 		log.info("{} waitUntilDownloadComplete(『{}』)", Utility.indentStart(), donwloadFiles);
-		for (int cx = 0; cx < 32; cx++) {
+		for (long cx = 0, max = DOWNLOAD_TIMEOUT_DURATION.toSeconds(); cx < max; cx++) {
 			Set<String> neo  = donwloadFiles(donwloadFiles);
-			
+
 			for (String filename : neo) {
-				if (filename.matches("contacts( \\([0-9]+\\))?\\.vcf")) {
+				if (filename.matches(DOWNLOAD_FILE_PATTERN)) {
 					log.info("{} 『{}』 waitUntilDownloadComplete(『{}』)", Utility.indentEnd(), filename, donwloadFiles);
 					return filename;
 				}
