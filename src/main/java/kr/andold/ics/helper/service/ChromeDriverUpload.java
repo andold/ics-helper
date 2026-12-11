@@ -1,40 +1,40 @@
 package kr.andold.ics.helper.service;
 
-import org.openqa.selenium.Dimension;
 import org.openqa.selenium.PageLoadStrategy;
-import org.openqa.selenium.Point;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import kr.andold.ics.helper.container.MainFrame;
 import kr.andold.utils.Utility;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 업로드 전용 창: ICS 웹앱(일정 업로드, 중복제거)과 연락처 웹앱 업로드에 사용한다.
+ * 프로필(-server)에 업로드 대상 웹앱 로그인 상태가 유지된다.
+ */
 @Slf4j
 @Service
-public class ChromeDriverClient {
+public class ChromeDriverUpload {
 	private static final boolean fHeadless = false;
-
 	@Getter private ChromeDriverWrapper driver;
 
 	@Getter
-	private static String userSeleniumWebdriverChromeDriver;
+	private static String webdriverPath;
 	@Value("${user.selenium.webdriver.chrome.driver:}")
-	public void setUserSeleniumWebdriverChromeDriver(String value) {
-		log.info("{} setUserSeleniumWebdriverChromeDriver(『{}』)", Utility.indentMiddle(), value);
-		userSeleniumWebdriverChromeDriver = value;
+	public void setWebdriverPath(String value) {
+		log.info("{} setWebdriverPath(『{}』)", Utility.indentMiddle(), value);
+		webdriverPath = value;
 	}
 
 	@Getter
-	private static String userSeleniumUserDataDir;
+	private static String userDataDir;
 	@Value("${user.selenium.user.data.dir}")
-	public void setUserSeleniumUserDataDir(String value) {
-		log.info("{} setUserSeleniumUserDataDir(『{}』)", Utility.indentMiddle(), value);
-		userSeleniumUserDataDir = value;
+	public void setUserDataDir(String value) {
+		log.info("{} setUserDataDir(『{}』)", Utility.indentMiddle(), value);
+		userDataDir = value;
 	}
 
 	@PostConstruct
@@ -42,8 +42,8 @@ public class ChromeDriverClient {
 		log.info("{} postConstruct()", Utility.indentStart());
 
 		//	경로 미지정 시 Selenium Manager가 설치된 Chrome 버전에 맞는 드라이버를 자동으로 받는다
-		if (getUserSeleniumWebdriverChromeDriver() != null && !getUserSeleniumWebdriverChromeDriver().isBlank()) {
-			System.setProperty("webdriver.chrome.driver", getUserSeleniumWebdriverChromeDriver());
+		if (getWebdriverPath() != null && !getWebdriverPath().isBlank()) {
+			System.setProperty("webdriver.chrome.driver", getWebdriverPath());
 		}
 		ChromeOptions chromeOptions = new ChromeOptions();
 		chromeOptions.addArguments("--disable-blink-features=AutomationControlled");
@@ -53,14 +53,10 @@ public class ChromeDriverClient {
 			chromeOptions.addArguments("--headless");
 		}
 		chromeOptions.addArguments("--remote-allow-origins=*");
-		chromeOptions.addArguments("--window-size=2048,1024");
-		chromeOptions.addArguments(String.format("--user-data-dir=%s-client", getUserSeleniumUserDataDir()));
+		chromeOptions.addArguments(String.format("--user-data-dir=%s-server", getUserDataDir()));
 		chromeOptions.setPageLoadStrategy(PageLoadStrategy.NONE);
 		driver = new ChromeDriverWrapper(chromeOptions);
-		java.awt.Dimension d = MainFrame.sizeByScreen(7, 9);
-		driver.manage().window().setSize(new Dimension(d.width, d.height));
-		java.awt.Point p = MainFrame.locationByScreen(5, 0);
-		driver.manage().window().setPosition(new Point(p.x, p.y));
+		driver.placeByScreen(0, 2, 5, 10);
 
 		log.info("{} postConstruct()", Utility.indentEnd());
 	}

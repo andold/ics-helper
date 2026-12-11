@@ -7,16 +7,10 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 
 import org.openqa.selenium.By;
-import org.openqa.selenium.Dimension;
-import org.openqa.selenium.PageLoadStrategy;
-import org.openqa.selenium.Point;
-import org.openqa.selenium.chrome.ChromeOptions;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
-import kr.andold.ics.helper.container.MainFrame;
 import kr.andold.utils.Utility;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -30,24 +24,9 @@ public class CrawlNaverService {
 	private static final Duration DEFAULT_TIMEOUT_DURATION_LONG = Duration.ofMinutes(5);
 	private static final Duration UPLOAD_LOGIN_TIMEOUT_DURATION = Duration.ofMinutes(5);
 	private static final Integer VCALENDAR_ID = 1028;
-	private static final boolean fHeadless = false;
-	ChromeDriverWrapper driver;
 
-	@Getter
-	private static String webdriverPath;
-	@Value("${user.selenium.webdriver.chrome.driver:}")
-	public void setWebdriverPath(String value) {
-		log.info("{} setWebdriverPath(『{}』)", Utility.indentMiddle(), value);
-		webdriverPath = value;
-	}
-
-	@Getter
-	private static String userDataDir;
-	@Value("${user.selenium.user.data.dir:C:/logs/test-ics-helper/.selenium}")
-	public void setUserDataDir(String value) {
-		log.info("{} setUserDataDir(『{}』)", Utility.indentMiddle(), value);
-		userDataDir = value;
-	}
+	@Autowired private ChromeDriverDownload downloadBrowser;
+	@Autowired private ChromeDriverUpload uploadBrowser;
 
 	@Getter
 	private static String userUploadUrl;
@@ -55,39 +34,6 @@ public class CrawlNaverService {
 	public void setUserUploadUrl(String value) {
 		log.info("{} setUserUploadUrl(『{}』)", Utility.indentMiddle(), value);
 		userUploadUrl = value;
-	}
-
-	@PostConstruct
-	public void postConstruct() {
-		log.info("{} postConstruct()", Utility.indentStart());
-
-		//	경로 미지정 시 Selenium Manager가 설치된 Chrome 버전에 맞는 드라이버를 자동으로 받는다
-		if (getWebdriverPath() != null && !getWebdriverPath().isBlank()) {
-			System.setProperty("webdriver.chrome.driver", getWebdriverPath());
-		}
-		ChromeOptions chromeOptions = new ChromeOptions();
-		chromeOptions.addArguments("--disable-blink-features=AutomationControlled");
-		chromeOptions.addArguments("--disable-dev-shm-usage");
-		chromeOptions.addArguments("--disable-infobars");
-		if (fHeadless) {
-			chromeOptions.addArguments("--headless");
-		}
-		chromeOptions.addArguments("--remote-allow-origins=*");
-		chromeOptions.addArguments("--window-size=2048,1024");
-		chromeOptions.addArguments(String.format("--user-data-dir=%s", getUserDataDir()));
-		chromeOptions.setPageLoadStrategy(PageLoadStrategy.NONE);
-		driver = new ChromeDriverWrapper(chromeOptions);
-		java.awt.Dimension d = MainFrame.sizeByScreen(7, 9);
-		driver.manage().window().setSize(new Dimension(d.width, d.height));
-		java.awt.Point p = MainFrame.locationByScreen(5, 0);
-		driver.manage().window().setPosition(new Point(p.x, p.y));
-
-		log.info("{} postConstruct()", Utility.indentEnd());
-	}
-
-	@PreDestroy
-	public void preDestroy() {
-		driver.quit();
 	}
 
 	public void crawlIcs() {
@@ -111,6 +57,7 @@ public class CrawlNaverService {
 
 	protected int deduplicate() {
 		log.info("{} deduplicate()", Utility.indentStart());
+		ChromeDriverWrapper driver = uploadBrowser.getDriver();
 		try {
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);
 
@@ -181,6 +128,7 @@ public class CrawlNaverService {
 	private String download(String calendar) {
 		log.info("{} download(『{}』)", Utility.indentStart(), calendar);
 		long started = System.currentTimeMillis();
+		ChromeDriverWrapper driver = downloadBrowser.getDriver();
 
 		try {
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION_LONG);
@@ -298,6 +246,7 @@ public class CrawlNaverService {
 	private int upload(String filename) {
 		log.info("{} upload(『{}』) - 『{}』", Utility.indentStart(), filename, VCALENDAR_ID);
 
+		ChromeDriverWrapper driver = uploadBrowser.getDriver();
 		String fullPath = String.format("%s/Downloads/%s", System.getProperty("user.home"), filename);
 		log.info("{} upload(『{}』) - 『{}』", Utility.indentMiddle(), filename, fullPath);
 		try {

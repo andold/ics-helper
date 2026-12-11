@@ -25,8 +25,8 @@ public class CrawlGoogleService {
 	private static final Duration DEFAULT_TIMEOUT_DURATION_LONG = Duration.ofMinutes(1);
 	private static final Duration UPLOAD_LOGIN_TIMEOUT_DURATION = Duration.ofMinutes(5);
 
-	@Autowired private ChromeDriverServer server;
-	@Autowired private ChromeDriverClient client;
+	@Autowired private ChromeDriverUpload uploadBrowser;
+	@Autowired private ChromeDriverDownload downloadBrowser;
 
 	@Getter
 	private static String userContactUploadUrl;
@@ -70,7 +70,7 @@ public class CrawlGoogleService {
 	private int upload(String filename) {
 		log.info("{} upload(『{}』)", Utility.indentStart(), filename);
 
-		ChromeDriverWrapper driver = server.getDriver();
+		ChromeDriverWrapper driver = uploadBrowser.getDriver();
 		driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION_LONG);
 		String fullPath = String.format("%s/Downloads/%s", System.getProperty("user.home"), filename);
 		log.info("{} upload(『{}』) - 『{}』", Utility.indentMiddle(), filename, fullPath);
@@ -250,7 +250,7 @@ public class CrawlGoogleService {
 	private String download() {
 		log.info("{} download()", Utility.indentStart());
 
-		ChromeDriverWrapper driver = client.getDriver();
+		ChromeDriverWrapper driver = downloadBrowser.getDriver();
 		driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION_LONG);
 		driver.get(CONTACT_URL);
 		driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);

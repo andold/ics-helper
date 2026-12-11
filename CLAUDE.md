@@ -34,10 +34,10 @@ java -jar build/libs/ics-helper-0.0.1-SNAPSHOT.jar   # 또는 run.bat / run.sh (
 ## 아키텍처
 
 - `Application`은 Spring을 non-headless로 시작하고 `MainFrame`(Swing `JFrame` `@Component`)을 가져온다. 타임존은 `Asia/Seoul`로 고정된다. `MainFrame.actionPerformed`의 메뉴 항목이 크롤 서비스로 분기하며, 서비스는 UI가 멈추지 않도록 새 single-thread executor에서 작업을 실행한다.
-- **Chrome 인스턴스는 시작 시 생성되는 Spring 싱글톤이다** (`@PostConstruct`에서 생성, `@PreDestroy`에서 quit). 따라서 앱을 실행하면 즉시 여러 개의 Chrome 창이 열린다.
-  - `CrawlNaverService`는 자체 드라이버(`--user-data-dir=<user.selenium.user.data.dir>`)를 가지며 다운로드와 업로드 모두에 사용한다.
-  - `CrawlGoogleService`는 `ChromeDriverClient`(다운로드, 프로필 디렉터리 접미사 `-client`)와 `ChromeDriverServer`(업로드, 접미사 `-server`)를 사용한다.
-  - 영속 프로필 디렉터리에 네이버/구글 로그인 상태가 유지된다. 최초 1회는 해당 창에서 사용자가 직접 로그인한다.
+- **Chrome 창은 기능별로 2개이며, 시작 시 생성되는 Spring 싱글톤이다** (`@PostConstruct`에서 생성, `@PreDestroy`에서 quit). `CrawlNaverService`와 `CrawlGoogleService`가 함께 쓴다.
+  - `ChromeDriverDownload`: 다운로드 창(네이버 캘린더 내보내기, 구글 연락처 내보내기). 프로필 `<user.selenium.user.data.dir>-client`.
+  - `ChromeDriverUpload`: 업로드 창(ICS 웹앱 업로드·중복제거, 연락처 웹앱 업로드). 프로필 `<user.selenium.user.data.dir>-server`.
+  - 영속 프로필 디렉터리에 네이버/구글/업로드 웹앱 로그인 상태가 유지된다. 최초 1회는 해당 창에서 사용자가 직접 로그인한다.
 - 각 브라우저의 창 크기/위치는 `MainFrame.sizeByScreen` / `locationByScreen`으로 화면 비율(12등분 그리드)에 따라 계산한다.
 - 다운로드 완료는 내보내기 전후의 `~/Downloads` 목록을 비교해 감지한다(예: 네이버 파일은 `Calendar_andold_[0-9-]+.ics` 패턴). 업로드는 해당 파일 경로를 대상 페이지의 file input에 넣은 뒤, 결과 패널(`No Create Data!`, `No Update Data!`, `Remove #N` 등)을 폴링하고 "Select All And Do Batch"를 클릭한다.
 - `ChromeDriverWrapper`는 외부 라이브러리 `kr.andold.utils.ChromeDriverWrapper`의 얇은 서브클래스로, `getText`, `clickIfExist`, `presenceOfElementLocated`, `waitUntilExist`, `waitUntilTextMatch` 같은 헬퍼를 제공받는다. 같은 라이브러리의 `Utility.indentStart/Middle/End`가 메서드 진입/중간/종료 로그 규칙이다.
