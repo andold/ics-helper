@@ -49,20 +49,27 @@ public class UploadServerAuth {
 	public boolean prepare(ChromeDriverWrapper driver, String uploadUrl) {
 		log.info("{} prepare(..., 『{}』)", Utility.indentStart(), uploadUrl);
 
-		URI upload = URI.create(uploadUrl);
-		URI probe = upload.resolve(API_PREFIX + upload.getPath());
-		boolean verified = verify(probe);
+		boolean verified = false;
+		//	인증 준비가 실패해도 업로드는 계속해야 한다. 예외가 밖으로 나가면 업로드 페이지로 이동조차 하지 않는다. #16
+		try {
+			URI upload = URI.create(uploadUrl);
+			URI probe = upload.resolve(API_PREFIX + upload.getPath());
+			verified = verify(probe);
 
-		//	틀린 아이디/암호로 열면 Chrome 로그인 대화상자가 떠 창이 멈추므로, 확인된 경우에만 연다.
-		//	확인되지 않으면 이전처럼 Chrome 로그인 대화상자에서 직접 입력한다.
-		if (verified) {
-			//	household-helper(ServerCrawler.getUrlAndLogin)처럼 http://id:pw@host/... 로 보호된 경로를 한 번 연다.
-			//	Chrome은 이 인증 정보를 같은 realm에 기억해 두고, 이후 업로드 페이지의 API 호출에서 인증을 요구받으면 자동으로 쓴다.
-			//	(Selenium HasAuthentication은 CDP가 필요한데, Selenium 버전이 설치된 Chrome의 CDP를 지원하지 않으면 동작하지 않는다)
-			driver.get(withCredentials(probe));
-			//	PageLoadStrategy.NONE이라 get()이 바로 돌아온다. 다음 이동(업로드 페이지)이 인증 요청을 끊지 않도록 로드 완료를 기다린다
-			boolean loaded = waitUntilLoaded(driver, probe);
-			log.info("{} prepare(...) - 브라우저 인증 - 『{}』 로드:{}", Utility.indentMiddle(), probe, loaded);
+			//	틀린 아이디/암호로 열면 Chrome 로그인 대화상자가 떠 창이 멈추므로, 확인된 경우에만 연다.
+			//	확인되지 않으면 이전처럼 Chrome 로그인 대화상자에서 직접 입력한다.
+			if (verified) {
+				//	household-helper(ServerCrawler.getUrlAndLogin)처럼 http://id:pw@host/... 로 보호된 경로를 한 번 연다.
+				//	Chrome은 이 인증 정보를 같은 realm에 기억해 두고, 이후 업로드 페이지의 API 호출에서 인증을 요구받으면 자동으로 쓴다.
+				//	(Selenium HasAuthentication은 CDP가 필요한데, Selenium 버전이 설치된 Chrome의 CDP를 지원하지 않으면 동작하지 않는다)
+				driver.get(withCredentials(probe));
+				//	PageLoadStrategy.NONE이라 get()이 바로 돌아온다. 다음 이동(업로드 페이지)이 인증 요청을 끊지 않도록 로드 완료를 기다린다
+				boolean loaded = waitUntilLoaded(driver, probe);
+				log.info("{} prepare(...) - 브라우저 인증 - 『{}』 로드:{}", Utility.indentMiddle(), probe, loaded);
+			}
+		} catch (Exception e) {
+			log.warn("{} prepare(...) - 인증 준비 실패, Chrome 로그인 대화상자로 진행 - {}", Utility.indentMiddle(), e.getLocalizedMessage(), e);
+			verified = false;
 		}
 
 		log.info("{} {} prepare(..., 『{}』)", Utility.indentEnd(), verified, uploadUrl);
