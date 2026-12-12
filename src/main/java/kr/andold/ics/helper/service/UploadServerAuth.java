@@ -1,21 +1,18 @@
 package kr.andold.ics.helper.service;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.Collections;
-import java.util.Set;
-import java.util.WeakHashMap;
 
 import javax.swing.JOptionPane;
 import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 
-import org.openqa.selenium.UsernameAndPassword;
 import org.springframework.stereotype.Service;
 
 import kr.andold.utils.Utility;
@@ -27,20 +24,20 @@ import lombok.extern.slf4j.Slf4j;
  * 업로드 페이지(/ics/, /contact/)는 인증 없이 열리지만, 페이지가 호출하는 API(/terran/...)는 Apache HTTP Basic 인증을 요구한다.
  * 그래서 업로드 중에 Chrome 자체 로그인 대화상자가 떠 사용자가 직접 입력해야 했다.
  * household-helper(ServerCrawler)처럼 아이디/암호를 ConfigService에 암호화해 두고, 틀리면 대화상자로 다시 묻는다.
- * 브라우저에는 Selenium HasAuthentication으로 등록해, API 호출의 인증 요구에 자동으로 응답한다.
+ * 브라우저에서는 http://id:pw@host/... 로 보호된 경로를 한 번 열어 인증해 둔다(household-helper 방식).
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class UploadServerAuth {
 	private static final int MAX_TRY = 3;
+	private static final int PAUSE_MILLIS = 300;
 	private static final Duration PROBE_TIMEOUT_DURATION = Duration.ofSeconds(10);
 	//	업로드 페이지 경로 앞에 붙이면 해당 웹앱 API 경로가 된다: /ics/ → /terran/ics/
 	private static final String API_PREFIX = "/terran";
 
 	private final ConfigService configService;
 	private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(PROBE_TIMEOUT_DURATION).build();
-	private final Set<ChromeDriverWrapper> registered = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
 	/**
 	 * 업로드 서버 아이디/암호를 확인(없거나 틀리면 입력받음)하고 브라우저에 등록한다.
@@ -56,18 +53,46 @@ public class UploadServerAuth {
 		URI probe = upload.resolve(API_PREFIX + upload.getPath());
 		boolean verified = verify(probe);
 
-		//	틀린 아이디/암호를 등록하면 인증 요구에 계속 틀린 값으로 응답하게 되므로, 확인된 경우에만 등록한다.
+		//	틀린 아이디/암호로 열면 Chrome 로그인 대화상자가 떠 창이 멈추므로, 확인된 경우에만 연다.
 		//	확인되지 않으면 이전처럼 Chrome 로그인 대화상자에서 직접 입력한다.
-		if (verified && registered.add(driver)) {
-			String host = upload.getHost();
-			//	아이디/암호는 요청 때마다 설정에서 읽으므로, 나중에 다시 입력받아도 반영된다
-			driver.register(uri -> host.equalsIgnoreCase(uri.getHost()),
-					() -> new UsernameAndPassword(configService.getString(ConfigService.KEY_SERVER_ID), configService.getString(ConfigService.KEY_SERVER_PASSWORD)));
-			log.info("{} prepare(...) - 브라우저에 인증 등록 - 『{}』", Utility.indentMiddle(), host);
+		if (verified) {
+			//	household-helper(ServerCrawler.getUrlAndLogin)처럼 http://id:pw@host/... 로 보호된 경로를 한 번 연다.
+			//	Chrome은 이 인증 정보를 같은 realm에 기억해 두고, 이후 업로드 페이지의 API 호출에서 인증을 요구받으면 자동으로 쓴다.
+			//	(Selenium HasAuthentication은 CDP가 필요한데, Selenium 버전이 설치된 Chrome의 CDP를 지원하지 않으면 동작하지 않는다)
+			driver.get(withCredentials(probe));
+			//	PageLoadStrategy.NONE이라 get()이 바로 돌아온다. 다음 이동(업로드 페이지)이 인증 요청을 끊지 않도록 로드 완료를 기다린다
+			boolean loaded = waitUntilLoaded(driver, probe);
+			log.info("{} prepare(...) - 브라우저 인증 - 『{}』 로드:{}", Utility.indentMiddle(), probe, loaded);
 		}
 
 		log.info("{} {} prepare(..., 『{}』)", Utility.indentEnd(), verified, uploadUrl);
 		return verified;
+	}
+
+	private boolean waitUntilLoaded(ChromeDriverWrapper driver, URI probe) {
+		long started = System.currentTimeMillis();
+		while (System.currentTimeMillis() - started < PROBE_TIMEOUT_DURATION.toMillis()) {
+			try {
+				//	Chrome은 주소에서 id:pw@를 지우므로 경로로 비교한다
+				if (driver.getCurrentUrl().contains(probe.getRawPath()) && "complete".equals(driver.executeScript("return document.readyState"))) {
+					return true;
+				}
+			} catch (Exception e) {
+				log.debug("{} waitUntilLoaded(...) - {}", Utility.indentMiddle(), e.getLocalizedMessage());
+			}
+			Utility.sleep(PAUSE_MILLIS);
+		}
+		return false;
+	}
+
+	private String withCredentials(URI uri) {
+		String userInfo = String.format("%s:%s", encode(configService.getString(ConfigService.KEY_SERVER_ID)), encode(configService.getString(ConfigService.KEY_SERVER_PASSWORD)));
+		return String.format("%s://%s@%s%s", uri.getScheme(), userInfo, uri.getRawAuthority(), uri.getRawPath());
+	}
+
+	//	아이디/암호에 @, :, / 등이 있어도 URL이 깨지지 않게 퍼센트 인코딩한다
+	private static String encode(String value) {
+		return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
 	//	보호된 API 경로에 인증 정보를 보내 401이 아니면 맞는 것으로 본다. 없거나 틀리면 다시 입력받는다.
