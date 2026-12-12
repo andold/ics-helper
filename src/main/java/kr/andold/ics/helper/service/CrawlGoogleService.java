@@ -32,6 +32,7 @@ public class CrawlGoogleService {
 	public static final String DOWNLOAD_FILE_PATTERN = "contacts( \\([0-9]+\\))?\\.vcf";
 
 	@Autowired private ChromeDriverUpload uploadBrowser;
+	@Autowired private UploadServerAuth uploadServerAuth;
 	@Autowired private ChromeDriverDownload downloadBrowser;
 
 	@Getter
@@ -85,6 +86,8 @@ public class CrawlGoogleService {
 			String windowHandle = (String) windowHandles.toArray()[0];
 			driver.switchTo().window(windowHandle);
 
+			//	업로드 서버 API의 HTTP Basic 인증을 자동으로 처리한다 #12
+			uploadServerAuth.prepare(driver, getUserContactUploadUrl());
 			if (!navigateUpload(driver)) {
 				throw new IllegalStateException("업로드 창을 열지 못했습니다: " + getUserContactUploadUrl());
 			}

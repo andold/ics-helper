@@ -39,6 +39,7 @@ public class CrawlNaverService {
 
 	@Autowired private ChromeDriverDownload downloadBrowser;
 	@Autowired private ChromeDriverUpload uploadBrowser;
+	@Autowired private UploadServerAuth uploadServerAuth;
 
 	@Getter
 	private static String userUploadUrl;
@@ -246,6 +247,8 @@ public class CrawlNaverService {
 			String windowHandle = (String) windowHandles.toArray()[0];
 			driver.switchTo().window(windowHandle);
 
+			//	업로드 서버 API의 HTTP Basic 인증을 자동으로 처리한다 #12
+			uploadServerAuth.prepare(driver, getUserUploadUrl());
 			if (!navigateUpload(driver)) {
 				throw new IllegalStateException("업로드 창을 열지 못했습니다: " + getUserUploadUrl());
 			}
