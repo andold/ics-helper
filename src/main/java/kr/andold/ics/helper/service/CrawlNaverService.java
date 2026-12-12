@@ -103,12 +103,19 @@ public class CrawlNaverService {
 				driver.clickIfExist(BY_XPATH_REMOVE_BUTTON);
 				log.debug("{} deduplicate() - 『{}』『{}』", Utility.indentMiddle(), "Remove #1", driver.getText(BY_XPATH_REMOVE_BUTTON, Duration.ZERO));
 				
-				//	Select All And Do Batch	/html/body/div[3]/div/div/div[2]/div/div[3]/div/div/div[1]/div[1]/button[3]
-				By BY_XPATH_REMOVE_ALL_BATCH_BUTTON = By.xpath("/html/body/div[3]/div/div/div[2]/div/div[3]/div/div/div[1]/div[1]/button[contains(text(),'Select All And Do Batch')]");
+				//	Select All And Do Batch	- Remove 영역(accordion의 2번째)의 버튼. #14
+				//	(이전에는 Update 영역(div[3]) 경로를 가리켜 찾지 못했다)
+				By BY_XPATH_REMOVE_ALL_BATCH_BUTTON = By.xpath("//div[contains(@class,'modal-body')]/div[contains(@class,'accordion')]/div[2]//button[contains(text(),'Select All And Do Batch')]");
 				log.debug("{} deduplicate() - 『{}』『{}』", Utility.indentMiddle(), "Select All And Do Batch", driver.getText(BY_XPATH_REMOVE_ALL_BATCH_BUTTON, Duration.ZERO));
-				driver.presenceOfElementLocated(BY_XPATH_REMOVE_ALL_BATCH_BUTTON, DEFAULT_TIMEOUT_DURATION);
-//				driver.clickIfExist(BY_XPATH_REMOVE_ALL_BATCH_BUTTON);
+				//	Remove 헤더를 눌러 펼쳐진 뒤에야 버튼이 보인다
+				if (!driver.waitUntilIsDisplayed(BY_XPATH_REMOVE_ALL_BATCH_BUTTON, true, DEFAULT_TIMEOUT_DURATION)) {
+					throw new IllegalStateException("중복제거 'Select All And Do Batch' 버튼을 찾지 못했습니다");
+				}
+				driver.clickIfExist(BY_XPATH_REMOVE_ALL_BATCH_BUTTON);
+				log.info("{} deduplicate() - 『{}』 클릭", Utility.indentMiddle(), driver.getText(BY_XPATH_REMOVE_BUTTON, Duration.ZERO));
 				log.debug("{} deduplicate() - 『{}』『{}』", Utility.indentMiddle(), "Select All And Do Batch", driver.getText(BY_XPATH_REMOVE_ALL_BATCH_BUTTON, Duration.ZERO));
+				//	일괄 삭제 요청이 끝나기 전에 다음 작업으로 넘어가지 않도록 잠시 기다린다
+				Utility.sleep(1000 * 2);
 			} else {
 				log.info("{} 제거할게 없습니다", Utility.indentMiddle());
 			}
