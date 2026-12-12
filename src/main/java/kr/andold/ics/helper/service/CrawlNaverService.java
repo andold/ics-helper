@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.Rectangle;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -165,12 +166,17 @@ public class CrawlNaverService {
 			Set<String> beforeWindowHandles = driver.getWindowHandles();
 			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "beforeWindowHandles", beforeWindowHandles);
 
+			//	팝업을 네이버 창 안쪽으로 옮기기 위해 네이버 창 영역을 기억해 둔다 #15
+			Rectangle mainWindowRect = new Rectangle(driver.manage().window().getPosition(), driver.manage().window().getSize());
+
 			String popup = openExportPopup(driver, calendar, beforeWindowHandles);
 			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "popup", popup);
 			if (popup == null) {
 				throw new IllegalStateException("내보내기 창을 열지 못했습니다: " + calendar);
 			}
 			driver.switchTo().window(popup);
+			//	팝업이 화면 왼쪽 위에 떠 보이지 않으므로 네이버 창 가운데로 옮긴다 #15
+			driver.placeInside(mainWindowRect);
 
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);
 	

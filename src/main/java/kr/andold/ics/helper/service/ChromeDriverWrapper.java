@@ -5,6 +5,7 @@ import java.time.Duration;
 import org.openqa.selenium.By;
 import org.openqa.selenium.Dimension;
 import org.openqa.selenium.Point;
+import org.openqa.selenium.Rectangle;
 import org.openqa.selenium.WebDriver.Window;
 import org.openqa.selenium.chrome.ChromeOptions;
 
@@ -65,6 +66,30 @@ public class ChromeDriverWrapper extends kr.andold.utils.ChromeDriverWrapper {
 		window.setPosition(new Point(screenPosition.getX() + screenSize.getWidth() * column / 12, screenPosition.getY() + screenSize.getHeight() * row / 12));
 
 		log.info("{} placeByScreen(...) - 『{}』『{}』 화면『{}』『{}』", Utility.indentEnd(), window.getPosition(), window.getSize(), screenPosition, screenSize);
+	}
+
+	/**
+	 * 현재 창(팝업 등)을 부모 창 영역의 가운데로 옮긴다. #15
+	 * 창이 부모보다 크면 부모 크기로 줄여 부모 안쪽을 벗어나지 않게 한다.
+	 * 실패해도 흐름을 막지 않도록 예외는 로그만 남긴다.
+	 *
+	 * @param parent 부모 창 영역
+	 */
+	public void placeInside(Rectangle parent) {
+		log.info("{} placeInside(『{}』)", Utility.indentStart(), parent);
+		try {
+			Window window = manage().window();
+			Dimension size = window.getSize();
+			int width = Math.min(size.getWidth(), parent.getWidth());
+			int height = Math.min(size.getHeight(), parent.getHeight());
+			if (width != size.getWidth() || height != size.getHeight()) {
+				window.setSize(new Dimension(width, height));
+			}
+			window.setPosition(new Point(parent.getX() + (parent.getWidth() - width) / 2, parent.getY() + (parent.getHeight() - height) / 2));
+			log.info("{} placeInside(...) - 『{}』『{}』", Utility.indentEnd(), window.getPosition(), window.getSize());
+		} catch (Exception e) {
+			log.warn("{} placeInside(...) - 『{}』", Utility.indentEnd(), e.getLocalizedMessage());
+		}
 	}
 
 }
