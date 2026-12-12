@@ -33,6 +33,8 @@ public class CrawlNaverService {
 	private static final int EXPORT_MENU_MAX_TRY = 5;
 	private static final Duration EXPORT_MENU_TIMEOUT_DURATION = Duration.ofSeconds(4);
 	private static final Duration EXPORT_POPUP_TIMEOUT_DURATION = Duration.ofSeconds(10);
+	//	'취소' 후 팝업이 스스로 닫히기를 기다리는 시간. 지나도 남아 있으면 직접 닫는다 #17
+	private static final Duration POPUP_CLOSE_WAIT_DURATION = Duration.ofSeconds(2);
 	private static final int PAUSE_MILLIS = 500;
 	//	네이버 캘린더 내보내기 파일 (다운로드 디렉토리 청소 대상 #9)
 	public static final String DOWNLOAD_FILE_PATTERN = "Calendar_andold_[0-9\\-]+\\.ics";
@@ -150,8 +152,13 @@ public class CrawlNaverService {
 		log.info("{} download(『{}』)", Utility.indentStart(), calendar);
 		long started = System.currentTimeMillis();
 		ChromeDriverWrapper driver = downloadBrowser.getDriver();
+		String mainWindowHandle = null;
 
 		try {
+			mainWindowHandle = driver.getWindowHandle();
+			//	이전 실행에서 남은 팝업이 있으면 먼저 닫는다 #17
+			closeOtherWindows(driver, mainWindowHandle);
+
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION_LONG);
 			driver.get(DOWNLOAD_URL);
 			
@@ -160,7 +167,6 @@ public class CrawlNaverService {
 			driver.presenceOfElementLocated(BY_XPATH_FOOTER, DEFAULT_TIMEOUT_DURATION_LONG);
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);
 
-			String mainWindowHandle = driver.getWindowHandle();
 			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "mainWindowHandle", mainWindowHandle);
 
 			Set<String> beforeWindowHandles = driver.getWindowHandles();
@@ -237,14 +243,15 @@ public class CrawlNaverService {
 			driver.clickIfExist(BY_XPATH_CANCEL);
 //			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "취소", driver.getText(BY_XPATH_CANCEL, Duration.ZERO));
 
-			driver.switchTo().window(mainWindowHandle);
-
 			log.info("{} 『{}』 download(『{}』) - {}", Utility.indentEnd(), filename, Utility.toStringPastTimeReadable(started));
 			return filename;
 		} catch (Exception e) {
 			log.error("Exception:: {}", e.getLocalizedMessage(), e);
+		} finally {
+			//	'취소'를 눌러도 팝업이 남는 경우가 있고, 예외로 빠져나온 경우에도 팝업이 남으므로 직접 정리하고 본 창으로 돌아간다 #17
+			closeOtherWindows(driver, mainWindowHandle);
 		}
-		
+
 		log.info("{} {} download(『{}』) - {}", Utility.indentEnd(), "", Utility.toStringPastTimeReadable(started));
 		return "";
 	}
@@ -451,6 +458,45 @@ public class CrawlNaverService {
 
 		log.warn("{} null openExportPopup(..., 『{}』) - {}", Utility.indentEnd(), calendar, Utility.toStringPastTimeReadable(started));
 		return null;
+	}
+
+	/**
+	 * 본 창을 뺀 나머지 창(내보내기 팝업 등)을 닫고 본 창으로 돌아간다. #17
+	 * '취소'로 스스로 닫히는 중일 수 있으므로 잠시 기다린 뒤에도 남아 있는 창만 닫는다.
+	 * 정리에 실패해도 흐름을 막지 않도록 예외는 로그만 남긴다.
+	 */
+	private void closeOtherWindows(ChromeDriverWrapper driver, String mainWindowHandle) {
+		if (mainWindowHandle == null) {
+			return;
+		}
+
+		try {
+			long started = System.currentTimeMillis();
+			Set<String> others = otherWindowHandles(driver, mainWindowHandle);
+			while (!others.isEmpty() && System.currentTimeMillis() - started < POPUP_CLOSE_WAIT_DURATION.toMillis()) {
+				Utility.sleep(PAUSE_MILLIS);
+				others = otherWindowHandles(driver, mainWindowHandle);
+			}
+
+			for (String handle : others) {
+				try {
+					driver.switchTo().window(handle);
+					driver.close();
+					log.info("{} closeOtherWindows(...) - 남은 창 닫음 - 『{}』", Utility.indentMiddle(), handle);
+				} catch (Exception e) {
+					log.warn("{} closeOtherWindows(...) - 창 닫기 실패 - 『{}』 - {}", Utility.indentMiddle(), handle, e.getLocalizedMessage());
+				}
+			}
+			driver.switchTo().window(mainWindowHandle);
+		} catch (Exception e) {
+			log.warn("{} closeOtherWindows(...) - {}", Utility.indentMiddle(), e.getLocalizedMessage());
+		}
+	}
+
+	private Set<String> otherWindowHandles(ChromeDriverWrapper driver, String mainWindowHandle) {
+		Set<String> handles = new LinkedHashSet<>(driver.getWindowHandles());
+		handles.remove(mainWindowHandle);
+		return handles;
 	}
 
 	private String waitUntilNewWindow(ChromeDriverWrapper driver, Set<String> beforeWindowHandles, Duration timeout) {
