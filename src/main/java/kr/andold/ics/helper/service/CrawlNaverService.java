@@ -240,7 +240,7 @@ public class CrawlNaverService {
 		log.info("{} upload(『{}』) - 『{}』", Utility.indentStart(), filename, VCALENDAR_ID);
 
 		ChromeDriverWrapper driver = uploadBrowser.getDriver();
-		String fullPath = String.format("%s/Downloads/%s", System.getProperty("user.home"), filename);
+		String fullPath = new File(downloadBrowser.getDownloadDirectory(), filename).getPath();
 		log.info("{} upload(『{}』) - 『{}』", Utility.indentMiddle(), filename, fullPath);
 		try {
 			Set<String> windowHandles = driver.getWindowHandles();
@@ -474,7 +474,7 @@ public class CrawlNaverService {
 
 	private Set<String> donwloadFiles(Set<String> setPrevious) {
 		log.trace("{} donwloadFiles({})", Utility.indentStart(), setPrevious);
-		File fileLocation = new File(String.format("%s/Downloads", System.getProperty("user.home")));
+		File fileLocation = downloadBrowser.getDownloadDirectory();
 
 		// Get the list of files in the directory
 		File[] files = fileLocation.listFiles();

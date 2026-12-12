@@ -1,5 +1,9 @@
 package kr.andold.ics.helper.service;
 
+import java.io.File;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.openqa.selenium.PageLoadStrategy;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,6 +42,23 @@ public class ChromeDriverDownload {
 		userSeleniumUserDataDir = value;
 	}
 
+	//	앱 전용 다운로드 경로. 사용자의 ~/Downloads를 건드리지 않는다. #13
+	private static String userDownloadDir;
+	@Value("${user.download.dir:${logging.file.path:C:/logs/ics-helper}/download}")
+	public void setUserDownloadDir(String value) {
+		log.info("{} setUserDownloadDir(『{}』)", Utility.indentMiddle(), value);
+		userDownloadDir = value;
+	}
+
+	/** 다운로드 창이 내보낸 파일을 저장하는 앱 전용 디렉토리. 없으면 만든다. */
+	public File getDownloadDirectory() {
+		File directory = new File(userDownloadDir).getAbsoluteFile();
+		if (!directory.isDirectory() && !directory.mkdirs()) {
+			log.warn("{} getDownloadDirectory() - 디렉토리 생성 실패 - 『{}』", Utility.indentMiddle(), directory);
+		}
+		return directory;
+	}
+
 	@PostConstruct
 	public void postConstruct() {
 		log.info("{} postConstruct()", Utility.indentStart());
@@ -55,6 +76,12 @@ public class ChromeDriverDownload {
 		}
 		chromeOptions.addArguments("--remote-allow-origins=*");
 		chromeOptions.addArguments(String.format("--user-data-dir=%s-client", getUserSeleniumUserDataDir()));
+		//	내려받기를 묻지 않고 앱 전용 경로에 저장한다 #13
+		Map<String, Object> prefs = new HashMap<>();
+		prefs.put("download.default_directory", getDownloadDirectory().getPath());
+		prefs.put("download.prompt_for_download", false);
+		prefs.put("download.directory_upgrade", true);
+		chromeOptions.setExperimentalOption("prefs", prefs);
 		chromeOptions.setPageLoadStrategy(PageLoadStrategy.NONE);
 		driver = new ChromeDriverWrapper(chromeOptions);
 		driver.placeByScreen(5, 0, 7, 9);

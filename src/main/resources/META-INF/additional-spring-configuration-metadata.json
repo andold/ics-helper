@@ -15,6 +15,11 @@
     "description": "A description for 'user.selenium.user.data.dir'"
   },
   {
+    "name": "user.download.dir",
+    "type": "java.lang.String",
+    "description": "앱 전용 다운로드 경로. 다운로드 창 Chrome이 내보낸 파일을 여기에 저장한다. 기본값: ${logging.file.path}/download"
+  },
+  {
     "name": "user.upload.url",
     "type": "java.lang.String",
     "description": "일정 업로드 'user.upload.url'"
