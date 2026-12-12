@@ -3,6 +3,7 @@ package kr.andold.ics.helper.service;
 import java.io.File;
 import java.time.Duration;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 
@@ -26,6 +27,10 @@ public class CrawlGoogleService {
 	private static final Duration UPLOAD_LOGIN_TIMEOUT_DURATION = Duration.ofMinutes(5);
 	//	올린 파일 분석 결과가 나타날 때까지 #10
 	private static final Duration PARSING_TIMEOUT_DURATION = Duration.ofMinutes(2);
+	//	업로드 API 경로와 응답 대기 시간 #18
+	private static final String UPLOAD_API_PATH = "/terran/contact/upload";
+	private static final Duration UPLOAD_REQUEST_START_TIMEOUT_DURATION = Duration.ofSeconds(10);
+	private static final Duration UPLOAD_RESPONSE_TIMEOUT_DURATION = Duration.ofMinutes(5);
 	//	내보내기 파일이 다운로드 디렉토리에 생길 때까지 (32초로는 부족했다 #10)
 	private static final Duration DOWNLOAD_TIMEOUT_DURATION = Duration.ofMinutes(3);
 	//	구글 연락처 내보내기 파일 (다운로드 디렉토리 청소 대상 #9)
@@ -101,6 +106,9 @@ public class CrawlGoogleService {
 			driver.sendKeys(BY_XPATH_FILE_SELECT, fullPath);
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "파일선택", driver.getText(BY_XPATH_FILE_SELECT, Duration.ZERO));
 			
+			//	분석 완료를 알 수 있도록 업로드 API 응답을 감시한다 #18
+			boolean watching = installUploadWatcher(driver);
+
 			//	Submit	/html/body/div[3]/div/div/div[2]/form/div[3]/div/button
 			By BY_XPATH_SUBMIT_BUTTON = By.xpath("//form//div/button[contains(text(),'Submit')]");
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "Submit", driver.getText(BY_XPATH_SUBMIT_BUTTON, Duration.ZERO));
@@ -108,9 +116,14 @@ public class CrawlGoogleService {
 			driver.clickIfExist(BY_XPATH_SUBMIT_BUTTON);
 			Utility.sleep(1000);
 			log.debug("{} upload(...) - 『{}』『{}』", Utility.indentMiddle(), "Submit", driver.getText(BY_XPATH_SUBMIT_BUTTON, Duration.ZERO));
-			
-			//	올린 파일 분석중
-			waitUntilParsingDone(driver);
+
+			//	올린 파일 분석중: 업로드 API 응답을 기다린다. 응답을 감시하지 못하면 이전 방식(결과 헤더 최대 2분 대기)으로 기다린다 #18
+			Integer status = watching ? waitUntilUploadResponse(driver) : null;
+			if (status == null) {
+				waitUntilParsingDone(driver);
+			} else if (status < 200 || status >= 300) {
+				throw new IllegalStateException("연락처 업로드 API 응답 오류: " + status);
+			}
 
 			//	No Create Data!	/html/body/div[3]/div/div/div[2]/div/div[1]
 			//	Create #4		/html/body/div[3]/div/div/div[2]/div/div[1]/h2/button
@@ -171,6 +184,86 @@ public class CrawlGoogleService {
 
 		log.info("{} #{} - upload({}) - 『{}』", Utility.indentEnd(), count, filename, Utility.ellipsisEscape(text, 32, 32));
 		return count;
+	}
+
+	//	페이지의 XMLHttpRequest를 감싸 업로드 API(/terran/contact/upload) 요청의 시작/끝을 window.__icsHelperUpload에 기록한다. #18
+	//	연락처 웹앱에는 분석중 표시가 없어 화면만으로는 '분석 중'과 '변경 없음'을 구분할 수 없기 때문이다. (웹앱은 axios = XHR을 쓴다)
+	private static final String UPLOAD_WATCHER_SCRIPT = """
+			var path = arguments[0];
+			window.__icsHelperUpload = { started: 0, done: 0, status: 0 };
+			if (!window.__icsHelperUploadHooked) {
+				window.__icsHelperUploadHooked = true;
+				var open = XMLHttpRequest.prototype.open;
+				var send = XMLHttpRequest.prototype.send;
+				XMLHttpRequest.prototype.open = function(method, url) {
+					this.__icsHelperUrl = String(url);
+					return open.apply(this, arguments);
+				};
+				XMLHttpRequest.prototype.send = function() {
+					var xhr = this;
+					if (xhr.__icsHelperUrl && xhr.__icsHelperUrl.indexOf(path) >= 0) {
+						window.__icsHelperUpload.started++;
+						xhr.addEventListener('loadend', function() {
+							window.__icsHelperUpload.status = xhr.status;
+							window.__icsHelperUpload.done++;
+						});
+					}
+					return send.apply(this, arguments);
+				};
+			}
+			return true;
+			""";
+
+	private boolean installUploadWatcher(ChromeDriverWrapper driver) {
+		try {
+			boolean installed = Boolean.TRUE.equals(driver.executeScript(UPLOAD_WATCHER_SCRIPT, UPLOAD_API_PATH));
+			log.info("{} installUploadWatcher(...) - 『{}』 {}", Utility.indentMiddle(), UPLOAD_API_PATH, installed);
+			return installed;
+		} catch (Exception e) {
+			log.warn("{} installUploadWatcher(...) - 설치 실패 - {}", Utility.indentMiddle(), e.getLocalizedMessage());
+			return false;
+		}
+	}
+
+	/**
+	 * 업로드 API 응답을 기다린다. #18
+	 * @return 응답 HTTP status. 요청이 시작되지 않았거나 감시할 수 없으면 null (호출한 쪽에서 이전 방식으로 기다린다)
+	 */
+	private Integer waitUntilUploadResponse(ChromeDriverWrapper driver) {
+		log.info("{} waitUntilUploadResponse(...)", Utility.indentStart());
+		long started = System.currentTimeMillis();
+
+		while (System.currentTimeMillis() - started < UPLOAD_RESPONSE_TIMEOUT_DURATION.toMillis()) {
+			Map<?, ?> state;
+			try {
+				state = (Map<?, ?>) driver.executeScript("return window.__icsHelperUpload || null;");
+			} catch (Exception e) {
+				log.warn("{} null waitUntilUploadResponse(...) - 상태 확인 실패 - {}", Utility.indentEnd(), e.getLocalizedMessage());
+				return null;
+			}
+			if (state == null) {
+				log.warn("{} null waitUntilUploadResponse(...) - 감시가 사라짐(페이지 이동?)", Utility.indentEnd());
+				return null;
+			}
+
+			long requested = ((Number) state.get("started")).longValue();
+			long done = ((Number) state.get("done")).longValue();
+			if (done > 0) {
+				int status = ((Number) state.get("status")).intValue();
+				//	응답을 받은 뒤 결과 패널이 다시 그려질 시간을 준다
+				Utility.sleep(1000);
+				log.info("{} 『{}』 waitUntilUploadResponse(...) - {}", Utility.indentEnd(), status, Utility.toStringPastTimeReadable(started));
+				return status;
+			}
+			if (requested == 0 && System.currentTimeMillis() - started > UPLOAD_REQUEST_START_TIMEOUT_DURATION.toMillis()) {
+				log.warn("{} null waitUntilUploadResponse(...) - 업로드 요청이 시작되지 않음 - {}", Utility.indentEnd(), Utility.toStringPastTimeReadable(started));
+				return null;
+			}
+			Utility.sleep(500);
+		}
+
+		log.warn("{} null waitUntilUploadResponse(...) - 시간 초과 - {}", Utility.indentEnd(), Utility.toStringPastTimeReadable(started));
+		return null;
 	}
 
 	//	연락처 웹앱에는 분석중 표시가 없고, 분석 중에도 결과가 비어 'No Create Data!' 등이 보인다.
