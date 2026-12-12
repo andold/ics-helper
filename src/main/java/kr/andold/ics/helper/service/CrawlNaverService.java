@@ -28,6 +28,11 @@ public class CrawlNaverService {
 	private static final Duration PROGRESS_DONE_TIMEOUT_DURATION = Duration.ofMinutes(5);
 	//	내보내기 파일이 다운로드 디렉토리에 생길 때까지 #10
 	private static final Duration DOWNLOAD_TIMEOUT_DURATION = Duration.ofMinutes(3);
+	//	내보내기 메뉴 진입: 마우스 오버부터 다시 시도하는 횟수, 메뉴/팝업 대기 #11
+	private static final int EXPORT_MENU_MAX_TRY = 5;
+	private static final Duration EXPORT_MENU_TIMEOUT_DURATION = Duration.ofSeconds(4);
+	private static final Duration EXPORT_POPUP_TIMEOUT_DURATION = Duration.ofSeconds(10);
+	private static final int PAUSE_MILLIS = 500;
 	//	네이버 캘린더 내보내기 파일 (다운로드 디렉토리 청소 대상 #9)
 	public static final String DOWNLOAD_FILE_PATTERN = "Calendar_andold_[0-9\\-]+\\.ics";
 	private static final Integer VCALENDAR_ID = 1028;
@@ -152,31 +157,11 @@ public class CrawlNaverService {
 			Set<String> beforeWindowHandles = driver.getWindowHandles();
 			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "beforeWindowHandles", beforeWindowHandles);
 
-			//	개인	//*[@id="calendar_list_container"]/div[2]/ul/li[4]/a[2]/text()
-			By BY_XPATH_CALENDAR = By.xpath(String.format("//*[@id='calendar_list_container']//li/a[contains(@title,'%s')]", calendar));
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "달력", driver.getText(BY_XPATH_CALENDAR, Duration.ZERO));
-			driver.presenceOfElementLocated(BY_XPATH_CALENDAR, DEFAULT_TIMEOUT_DURATION);
-			driver.mouseHover(BY_XPATH_CALENDAR);
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "달력", driver.getText(BY_XPATH_CALENDAR, Duration.ZERO));
-
-			//	메뉴 열기	//*[@id="calendar_list_container"]/div[2]/ul/li[4]/a[3]/span
-//			By BY_XPATH_OPEN_MENU = By.xpath("//*[@id='calendar_list_container']//li/a[contains(@class,'_open_menu')]");
-//			By BY_XPATH_OPEN_MENU = By.xpath(String.format("//*[@id='calendar_list_container']//li/a[contains(@class,'_open_menu')]/preceding-sibling::a[contains(@title,'%s')]", calendar));
-			By BY_XPATH_OPEN_MENU = By.xpath(String.format("//*[@id='calendar_list_container']//li/a[contains(@title,'%s')]/following-sibling::a[contains(@class,'_open_menu')]", calendar));
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "메뉴 열기", driver.getText(BY_XPATH_OPEN_MENU, Duration.ZERO));
-			driver.waitUntilIsDisplayed(BY_XPATH_OPEN_MENU, true, 1000 * 4);
-			driver.clickIfExist(BY_XPATH_OPEN_MENU);
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "메뉴 열기", driver.getText(BY_XPATH_OPEN_MENU, Duration.ZERO));
-
-			//	가져오기/내보내기(백업)	/html/body/div[5]/div/ul[1]/li[2]/a
-			By BY_XPATH_BACKUP = By.xpath("//body/div//li[@class='_export_calendar']/a[contains(text(),'내보내기')]");
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "가져오기/내보내기(백업)", driver.getText(BY_XPATH_BACKUP, Duration.ZERO));
-			driver.waitUntilIsDisplayed(BY_XPATH_BACKUP, true, 1000 * 4);
-			driver.clickIfExist(BY_XPATH_BACKUP);
-			log.debug("{} navigateBackupNaver(..., 『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "가져오기/내보내기(백업)", driver.getText(BY_XPATH_BACKUP, Duration.ZERO));
-
-			String popup = neo(beforeWindowHandles, driver.getWindowHandles());
+			String popup = openExportPopup(driver, calendar, beforeWindowHandles);
 			log.debug("{} download(『{}』) - 『{}』『{}』", Utility.indentMiddle(), calendar, "popup", popup);
+			if (popup == null) {
+				throw new IllegalStateException("내보내기 창을 열지 못했습니다: " + calendar);
+			}
 			driver.switchTo().window(popup);
 
 			driver.manage().timeouts().implicitlyWait(DEFAULT_TIMEOUT_DURATION);
@@ -405,6 +390,64 @@ public class CrawlNaverService {
 
 		log.warn("{} false - navigateUpload(...) - {}", Utility.indentEnd(), Utility.toStringPastTimeReadable(started));
 		return false;
+	}
+
+	//	달력 마우스 오버 → 메뉴 열기 → 가져오기/내보내기(백업) → 내보내기 팝업 창. #11
+	//	'메뉴 열기' 버튼은 달력에 마우스 오버해야 활성화된다. 오버가 풀리거나(실제 마우스 이동 등) 어느 단계든 실패하면
+	//	마우스 오버부터 다시 시도한다. 팝업 창은 클릭 직후 바로 생기지 않을 수 있으므로 기다린다.
+	private String openExportPopup(ChromeDriverWrapper driver, String calendar, Set<String> beforeWindowHandles) {
+		log.info("{} openExportPopup(..., 『{}』)", Utility.indentStart(), calendar);
+		long started = System.currentTimeMillis();
+
+		//	개인	//*[@id="calendar_list_container"]/div[2]/ul/li[4]/a[2]/text()
+		By BY_XPATH_CALENDAR = By.xpath(String.format("//*[@id='calendar_list_container']//li/a[contains(@title,'%s')]", calendar));
+		//	메뉴 열기	//*[@id="calendar_list_container"]/div[2]/ul/li[4]/a[3]/span
+		By BY_XPATH_OPEN_MENU = By.xpath(String.format("//*[@id='calendar_list_container']//li/a[contains(@title,'%s')]/following-sibling::a[contains(@class,'_open_menu')]", calendar));
+		//	가져오기/내보내기(백업)	/html/body/div[5]/div/ul[1]/li[2]/a
+		By BY_XPATH_BACKUP = By.xpath("//body/div//li[@class='_export_calendar']/a[contains(text(),'내보내기')]");
+
+		driver.presenceOfElementLocated(BY_XPATH_CALENDAR, DEFAULT_TIMEOUT_DURATION);
+		for (int cx = 0; cx < EXPORT_MENU_MAX_TRY; cx++) {
+			//	목록 아래쪽 달력은 창이 작으면 보이지 않아 오버가 안 되므로 먼저 스크롤한다
+			driver.scrollTo(BY_XPATH_CALENDAR);
+			boolean hovered = driver.mouseHover(BY_XPATH_CALENDAR);
+			log.debug("{} openExportPopup(..., 『{}』) #{} - 『달력』『{}』 hover:{}", Utility.indentMiddle(), calendar, cx, driver.getText(BY_XPATH_CALENDAR, Duration.ZERO), hovered);
+
+			if (!driver.waitUntilIsDisplayed(BY_XPATH_OPEN_MENU, true, EXPORT_MENU_TIMEOUT_DURATION)) {
+				log.info("{} openExportPopup(..., 『{}』) #{} - 『메뉴 열기』 버튼이 활성화되지 않음, 다시 마우스 오버", Utility.indentMiddle(), calendar, cx);
+				continue;
+			}
+			driver.clickIfExist(BY_XPATH_OPEN_MENU);
+
+			if (!driver.waitUntilIsDisplayed(BY_XPATH_BACKUP, true, EXPORT_MENU_TIMEOUT_DURATION)) {
+				log.info("{} openExportPopup(..., 『{}』) #{} - 『가져오기/내보내기(백업)』 메뉴가 보이지 않음, 다시 마우스 오버", Utility.indentMiddle(), calendar, cx);
+				continue;
+			}
+			driver.clickIfExist(BY_XPATH_BACKUP);
+
+			String popup = waitUntilNewWindow(driver, beforeWindowHandles, EXPORT_POPUP_TIMEOUT_DURATION);
+			if (popup != null) {
+				log.info("{} 『{}』 openExportPopup(..., 『{}』) #{} - {}", Utility.indentEnd(), popup, calendar, cx, Utility.toStringPastTimeReadable(started));
+				return popup;
+			}
+			log.info("{} openExportPopup(..., 『{}』) #{} - 내보내기 창이 열리지 않음, 다시 마우스 오버", Utility.indentMiddle(), calendar, cx);
+		}
+
+		log.warn("{} null openExportPopup(..., 『{}』) - {}", Utility.indentEnd(), calendar, Utility.toStringPastTimeReadable(started));
+		return null;
+	}
+
+	private String waitUntilNewWindow(ChromeDriverWrapper driver, Set<String> beforeWindowHandles, Duration timeout) {
+		long started = System.currentTimeMillis();
+		do {
+			String handle = neo(beforeWindowHandles, driver.getWindowHandles());
+			if (handle != null && !handle.isEmpty()) {
+				return handle;
+			}
+			Utility.sleep(PAUSE_MILLIS);
+		} while (System.currentTimeMillis() - started < timeout.toMillis());
+
+		return null;
 	}
 
 	private String waitUntilDownloadComplete(Set<String> donwloadFiles) {
